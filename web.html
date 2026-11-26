@@ -1,0 +1,1358 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>荒野亂鬥 Web - 多人分隊對戰</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a202c;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            cursor: crosshair;
+        }
+        /* 自訂捲軸 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.2); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.3); border-radius: 4px; }
+        .btn-brawl {
+            transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 4px 0 rgba(0,0,0,0.4);
+        }
+        .btn-brawl:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 rgba(0,0,0,0.4);
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- 遊戲畫布 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- 頂部狀態列 (HUD) -->
+    <div id="hud" class="hidden fixed top-4 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-slate-900/85 backdrop-blur-md px-6 py-2.5 rounded-2xl border-2 border-slate-700 shadow-2xl z-10">
+        <div class="flex items-center gap-2">
+            <span id="hud-left-label" class="text-blue-400 font-black text-lg">藍隊</span>
+            <span id="score-blue" class="bg-blue-600 text-white font-black text-2xl px-3 py-0.5 rounded-xl min-w-[44px] text-center shadow-inner">0</span>
+        </div>
+        <div class="flex flex-col items-center px-3 border-x border-slate-700">
+            <span id="hud-center-top" class="text-xs font-bold text-yellow-400 tracking-wider">目標: 10殺</span>
+            <span id="hud-center-bottom" class="text-sm font-black text-slate-200 mt-0.5">單人 3v3</span>
+        </div>
+        <div class="flex items-center gap-2">
+            <span id="score-red" class="bg-red-600 text-white font-black text-2xl px-3 py-0.5 rounded-xl min-w-[44px] text-center shadow-inner">0</span>
+            <span id="hud-right-label" class="text-red-400 font-black text-lg">紅隊</span>
+        </div>
+    </div>
+
+    <!-- 返回主選單按鈕 -->
+    <button id="btn-quit" class="hidden fixed top-4 left-4 bg-slate-800/85 hover:bg-slate-700 text-slate-200 font-bold px-4 py-2 rounded-xl border border-slate-600 shadow-lg z-10 text-sm transition">
+        ← 離開對戰
+    </button>
+
+    <!-- 遊戲結束結算畫面 -->
+    <div id="gameover-overlay" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center z-30">
+        <div class="bg-slate-900 border-4 border-yellow-500 rounded-3xl p-8 max-w-md w-full mx-4 text-center shadow-2xl">
+            <h2 id="gameover-title" class="text-4xl font-black text-yellow-400 mb-3 tracking-wide">藍隊獲勝！</h2>
+            <p id="gameover-subtitle" class="text-slate-300 font-bold text-lg mb-6">即將返回主選單...</p>
+            <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+                <div class="bg-yellow-400 h-full w-full animate-pulse"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 主選單 -->
+    <div id="main-menu" class="fixed inset-0 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex items-center justify-center p-4 z-20">
+        <div class="bg-slate-800/90 backdrop-blur-xl border-2 border-slate-700 rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl">
+            <div class="text-center mb-6">
+                <div class="inline-block bg-yellow-500/20 text-yellow-400 font-black text-xs px-3 py-1 rounded-full border border-yellow-500/40 mb-2">
+                    BRAWL WEB ARENA
+                </div>
+                <h1 class="text-4xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-amber-400 to-orange-500 drop-shadow">
+                    荒野亂鬥 Web
+                </h1>
+                <p class="text-slate-400 text-xs sm:text-sm mt-2">WASD 移動 · 滑鼠瞄準射擊 · 空白鍵衝刺</p>
+            </div>
+
+            <!-- 玩家暱稱輸入 -->
+            <div class="mb-5">
+                <label class="block text-xs font-bold text-slate-400 mb-1.5 ml-1">你的英雄代號</label>
+                <input type="text" id="player-name" maxlength="12" placeholder="輸入暱稱..." value="亂鬥新星"
+                    class="w-full bg-slate-900/90 border-2 border-slate-700 focus:border-yellow-400 rounded-xl px-4 py-2.5 text-white font-bold outline-none transition">
+            </div>
+
+            <!-- 難度選擇 -->
+            <div class="mb-6">
+                <label class="block text-xs font-bold text-slate-400 mb-1.5 ml-1">AI 對手難度</label>
+                <div class="grid grid-cols-3 gap-2" id="difficulty-selector">
+                    <button type="button" data-diff="easy" class="diff-btn py-2 rounded-xl font-bold text-sm border-2 border-slate-700 bg-slate-900/60 text-slate-400 hover:border-emerald-500/50 transition">
+                        🌱 簡單
+                    </button>
+                    <button type="button" data-diff="normal" class="diff-btn py-2 rounded-xl font-bold text-sm border-2 border-yellow-400 bg-yellow-500/20 text-yellow-300 transition">
+                        ⚔️ 普通
+                    </button>
+                    <button type="button" data-diff="hard" class="diff-btn py-2 rounded-xl font-bold text-sm border-2 border-slate-700 bg-slate-900/60 text-slate-400 hover:border-red-500/50 transition">
+                        🔥 困難
+                    </button>
+                </div>
+            </div>
+
+            <!-- 遊戲模式按鈕 -->
+            <div class="grid grid-cols-2 gap-3 mb-5">
+                <button id="btn-mode-single" class="btn-brawl bg-gradient-to-b from-blue-500 to-blue-600 hover:from-blue-400 hover:to-blue-500 p-4 rounded-2xl text-left border border-blue-400/50">
+                    <div class="text-2xl mb-1">🛡️</div>
+                    <div class="font-black text-base sm:text-lg">單人 3v3</div>
+                    <div class="text-blue-100 text-xs opacity-90">AI 隊友並肩作戰</div>
+                </button>
+
+                <button id="btn-mode-multi" class="btn-brawl bg-gradient-to-b from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 p-4 rounded-2xl text-left border border-emerald-400/50">
+                    <div class="text-2xl mb-1">🌐</div>
+                    <div class="font-black text-base sm:text-lg">多人線上對戰</div>
+                    <div class="text-emerald-100 text-xs opacity-90">真人連線 + AI 補位</div>
+                </button>
+
+                <button id="btn-mode-arcade" class="btn-brawl bg-gradient-to-b from-purple-500 to-purple-600 hover:from-purple-400 hover:to-purple-500 p-4 rounded-2xl text-left border border-purple-400/50">
+                    <div class="text-2xl mb-1">⏱️</div>
+                    <div class="font-black text-base sm:text-lg">街機生存排行</div>
+                    <div class="text-purple-100 text-xs opacity-90">無盡波次挑戰秒數</div>
+                </button>
+
+                <button id="btn-mode-challenge" class="btn-brawl bg-gradient-to-b from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 p-4 rounded-2xl text-left border border-amber-400/50">
+                    <div class="text-2xl mb-1">🎯</div>
+                    <div class="font-black text-base sm:text-lg">靶場極速挑戰</div>
+                    <div class="text-amber-100 text-xs opacity-90">最快速度擊破標靶</div>
+                </button>
+            </div>
+
+            <!-- 排行榜與戰績按鈕 -->
+            <button id="btn-open-history" class="w-full py-3 bg-slate-700/80 hover:bg-slate-700 rounded-xl font-bold text-sm text-yellow-300 border border-slate-600 flex items-center justify-center gap-2 transition">
+                <span>🏆</span>
+                <span>查看街機生存排行 & 歷史戰績</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 排行榜與戰績視窗 -->
+    <div id="history-modal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-30">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl p-6 max-w-lg w-full shadow-2xl flex flex-col max-h-[85vh]">
+            <div class="flex items-center justify-between mb-4">
+                <h3 class="text-2xl font-black text-yellow-400">🏆 榮譽殿堂與戰績</h3>
+                <button id="btn-close-history" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-xl font-bold text-sm">✕ 關閉</button>
+            </div>
+
+            <!-- 分頁切換 -->
+            <div class="grid grid-cols-2 gap-2 bg-slate-800 p-1 rounded-xl mb-4">
+                <button id="tab-arcade" class="py-2 rounded-lg font-bold text-sm bg-yellow-500 text-slate-950 transition">⏱️ 街機生存秒數排行</button>
+                <button id="tab-matches" class="py-2 rounded-lg font-bold text-sm text-slate-300 hover:text-white transition">⚔️ 3v3 歷史對戰紀錄</button>
+            </div>
+
+            <!-- 列表容器 -->
+            <div id="history-list" class="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[240px]">
+                <div class="text-center text-slate-400 py-8">載入紀錄中...</div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc, collection, onSnapshot, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // --- Firebase 初始化 (保留雲端多人與排行榜支援，並提供本地備份) ---
+        let app = null, db = null, auth = null;
+        let isConnected = false;
+        let myUserId = 'local_' + Math.random().toString(36).substring(2, 9);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'brawl-web-default';
+
+        async function initFirebase() {
+            try {
+                if (typeof __firebase_config !== 'undefined') {
+                    const firebaseConfig = JSON.parse(__firebase_config);
+                    app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    if (auth.currentUser) {
+                        myUserId = auth.currentUser.uid;
+                        isConnected = true;
+                    }
+                }
+            } catch (e) {
+                console.warn("離線模式運行:", e);
+            }
+        }
+        initFirebase();
+
+        const getPlayersRef = () => collection(db, 'artifacts', appId, 'public', 'data', 'brawl_players');
+        const getMatchStateRef = () => doc(db, 'artifacts', appId, 'public', 'data', 'brawl_state', 'current');
+        const getHistoryRef = () => collection(db, 'artifacts', appId, 'public', 'data', 'brawl_history');
+        const getArcadeRankRef = () => collection(db, 'artifacts', appId, 'public', 'data', 'brawl_arcade_rank');
+
+        // --- 畫布與遊戲常數 ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        const MAP_WIDTH = 2400;
+        const MAP_HEIGHT = 1600;
+        const TARGET_SCORE = 10;
+
+        const DIFFICULTY_SETTINGS = {
+            easy:   { label: '簡單', enemyHp: 80,  enemySpeed: 2.3, enemyFireRate: 1600, enemyDamage: 15, aimSpread: 0.35, maxArcadeEnemies: 4 },
+            normal: { label: '普通', enemyHp: 100, enemySpeed: 3.1, enemyFireRate: 1100, enemyDamage: 25, aimSpread: 0.18, maxArcadeEnemies: 5 },
+            hard:   { label: '困難', enemyHp: 130, enemySpeed: 3.9, enemyFireRate: 750,  enemyDamage: 35, aimSpread: 0.06, maxArcadeEnemies: 6 }
+        };
+
+        let currentDifficulty = 'normal';
+        let currentMode = 'single'; // 'single' | 'multi' | 'arcade' | 'challenge'
+        let isGameRunning = false;
+        let cameraX = 0, cameraY = 0;
+        let screenShake = 0;
+
+        // 遊戲狀態變數
+        let players = {};
+        let bullets = [];
+        let particles = [];
+        let damageTexts = [];
+        let mapObstacles = [];
+        let grassDecorations = [];
+        let offlineScore = { blue: 0, red: 0 };
+        let multiScore = { blue: 0, red: 0 };
+        let arcadeKills = 0;
+        let arcadeStartTime = 0;
+        let challengeStartTime = 0;
+        let challengeTargetsLeft = 0;
+        let lastArcadeSpawn = 0;
+        let unsubscribePlayers = null;
+        let unsubscribeState = null;
+
+        // 玩家物件
+        let myPlayer = {
+            id: myUserId,
+            name: '亂鬥新星',
+            team: 'blue',
+            x: 200,
+            y: MAP_HEIGHT / 2,
+            angle: 0,
+            hp: 100,
+            maxHp: 100,
+            isDead: false,
+            lastShot: 0,
+            lastDash: 0,
+            dashCooldown: 2000,
+            invincibleUntil: 0
+        };
+
+        // 輸入狀態
+        const keys = {};
+        const mouse = { x: canvas.width / 2, y: canvas.height / 2, down: false };
+
+        window.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'Space' && isGameRunning && !myPlayer.isDead) {
+                triggerDash();
+            }
+        });
+        window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+        window.addEventListener('mousemove', (e) => {
+            mouse.x = e.clientX;
+            mouse.y = e.clientY;
+        });
+        window.addEventListener('mousedown', (e) => {
+            if (e.button === 0) mouse.down = true;
+        });
+        window.addEventListener('mouseup', (e) => {
+            if (e.button === 0) mouse.down = false;
+        });
+
+        // --- 地圖生成 ---
+        function generateMap() {
+            mapObstacles = [
+                // 中央掩體群
+                { x: MAP_WIDTH / 2 - 40, y: MAP_HEIGHT / 2 - 160, w: 80, h: 320 },
+                { x: MAP_WIDTH / 2 - 260, y: MAP_HEIGHT / 2 - 40, w: 140, h: 80 },
+                { x: MAP_WIDTH / 2 + 120, y: MAP_HEIGHT / 2 - 40, w: 140, h: 80 },
+                // 左側戰術石牆
+                { x: 550, y: 320, w: 90, h: 240 },
+                { x: 550, y: MAP_HEIGHT - 560, w: 90, h: 240 },
+                // 右側戰術石牆
+                { x: MAP_WIDTH - 640, y: 320, w: 90, h: 240 },
+                { x: MAP_WIDTH - 640, y: MAP_HEIGHT - 560, w: 90, h: 240 },
+                // 上下邊路掩體
+                { x: MAP_WIDTH / 2 - 450, y: 220, w: 180, h: 70 },
+                { x: MAP_WIDTH / 2 + 270, y: 220, w: 180, h: 70 },
+                { x: MAP_WIDTH / 2 - 450, y: MAP_HEIGHT - 290, w: 180, h: 70 },
+                { x: MAP_WIDTH / 2 + 270, y: MAP_HEIGHT - 290, w: 180, h: 70 }
+            ];
+
+            grassDecorations = [];
+            for (let i = 0; i < 90; i++) {
+                grassDecorations.push({
+                    x: Math.random() * MAP_WIDTH,
+                    y: Math.random() * MAP_HEIGHT
+                });
+            }
+        }
+
+        // --- 碰撞與視線檢測 ---
+        function checkWallCollision(x, y, radius) {
+            if (x - radius < 0 || x + radius > MAP_WIDTH || y - radius < 0 || y + radius > MAP_HEIGHT) {
+                return true;
+            }
+            for (const obs of mapObstacles) {
+                const closestX = Math.max(obs.x, Math.min(x, obs.x + obs.w));
+                const closestY = Math.max(obs.y, Math.min(y, obs.y + obs.h));
+                const dist = Math.hypot(x - closestX, y - closestY);
+                if (dist < radius) return true;
+            }
+            return false;
+        }
+
+        function lineIntersectsRect(x1, y1, x2, y2, rect) {
+            const steps = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 18);
+            for (let i = 1; i < steps; i++) {
+                const t = i / steps;
+                const px = x1 + (x2 - x1) * t;
+                const py = y1 + (y2 - y1) * t;
+                if (px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function hasLineOfSight(x1, y1, x2, y2) {
+            for (const obs of mapObstacles) {
+                if (lineIntersectsRect(x1, y1, x2, y2, obs)) return false;
+            }
+            return true;
+        }
+
+        // --- 特效與視覺輔助 ---
+        function createExplosion(x, y, color, count = 12) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 1.5 + Math.random() * 4.5;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 25 + Math.random() * 15,
+                    maxLife: 40,
+                    color,
+                    size: 3 + Math.random() * 4
+                });
+            }
+        }
+
+        function spawnDamageText(x, y, text, color = '#ef4444') {
+            damageTexts.push({
+                x: x + (Math.random() - 0.5) * 20,
+                y: y - 20,
+                text: String(text),
+                color,
+                life: 40
+            });
+        }
+
+        function triggerDash() {
+            const now = Date.now();
+            if (now - myPlayer.lastDash < myPlayer.dashCooldown) return;
+            myPlayer.lastDash = now;
+
+            const dashDist = 140;
+            const steps = 10;
+            for (let i = 1; i <= steps; i++) {
+                const nx = myPlayer.x + Math.cos(myPlayer.angle) * (dashDist / steps);
+                const ny = myPlayer.y + Math.sin(myPlayer.angle) * (dashDist / steps);
+                if (!checkWallCollision(nx, ny, 22)) {
+                    myPlayer.x = nx;
+                    myPlayer.y = ny;
+                } else {
+                    break;
+                }
+            }
+            createExplosion(myPlayer.x, myPlayer.y, '#facc15', 10);
+            screenShake = 5;
+        }
+
+        // --- 子彈與射擊 ---
+        function spawnBullet(x, y, angle, team, ownerId) {
+            const speed = 13;
+            bullets.push({
+                x: x + Math.cos(angle) * 26,
+                y: y + Math.sin(angle) * 26,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                team,
+                ownerId,
+                life: 65
+            });
+            createExplosion(x + Math.cos(angle) * 28, y + Math.sin(angle) * 28, '#fde047', 4);
+        }
+
+        // --- AI 生成與更新 ---
+        function spawnBots(count, team, isTarget = false) {
+            const diff = DIFFICULTY_SETTINGS[currentDifficulty];
+            const botNames = ['鋼鐵重砲', '暗影刺客', '烈焰法師', '疾風獵手', '雷霆戰神', '荒野遊俠'];
+
+            for (let i = 0; i < count; i++) {
+                const botId = 'bot_' + team + '_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+                let bx, by;
+
+                if (isTarget) {
+                    bx = 600 + Math.random() * (MAP_WIDTH - 1000);
+                    by = 250 + Math.random() * (MAP_HEIGHT - 500);
+                    while (checkWallCollision(bx, by, 30)) {
+                        bx = 600 + Math.random() * (MAP_WIDTH - 1000);
+                        by = 250 + Math.random() * (MAP_HEIGHT - 500);
+                    }
+                } else {
+                    bx = team === 'blue' ? (180 + Math.random() * 180) : (MAP_WIDTH - 180 - Math.random() * 180);
+                    by = MAP_HEIGHT / 2 + (Math.random() - 0.5) * 450;
+                }
+
+                players[botId] = {
+                    id: botId,
+                    name: isTarget ? `標靶 #${i + 1}` : (team === 'blue' ? `隊友·${botNames[i % botNames.length]}` : `敵方·${botNames[(i + 2) % botNames.length]}`),
+                    team,
+                    x: bx,
+                    y: by,
+                    angle: team === 'blue' ? 0 : Math.PI,
+                    hp: isTarget ? 50 : (team === 'blue' ? 100 : diff.enemyHp),
+                    maxHp: isTarget ? 50 : (team === 'blue' ? 100 : diff.enemyHp),
+                    isDead: false,
+                    isBot: true,
+                    isTarget: isTarget,
+                    lastShot: Date.now() + Math.random() * 800,
+                    invincibleUntil: isTarget ? 0 : Date.now() + 3000,
+                    strafeDir: Math.random() > 0.5 ? 1 : -1
+                };
+            }
+        }
+
+        function updateBots() {
+            const now = Date.now();
+            const diff = DIFFICULTY_SETTINGS[currentDifficulty];
+
+            for (const id in players) {
+                const bot = players[id];
+                if (!bot.isBot || bot.isDead || bot.isTarget) continue;
+
+                // 尋找最近的敵對目標
+                let nearestEnemy = null;
+                let minDist = Infinity;
+
+                for (const otherId in players) {
+                    const other = players[otherId];
+                    if (other.isDead || other.team === bot.team) continue;
+                    const d = Math.hypot(other.x - bot.x, other.y - bot.y);
+                    if (d < minDist) {
+                        minDist = d;
+                        nearestEnemy = other;
+                    }
+                }
+
+                if (!nearestEnemy) continue;
+
+                const angleToEnemy = Math.atan2(nearestEnemy.y - bot.y, nearestEnemy.x - bot.x);
+                bot.angle = angleToEnemy;
+
+                const canSee = hasLineOfSight(bot.x, bot.y, nearestEnemy.x, nearestEnemy.y);
+                const moveSpeed = bot.team === 'blue' ? 3.1 : diff.enemySpeed;
+
+                let moveX = 0, moveY = 0;
+
+                if (!canSee) {
+                    // 視線被石牆遮蔽時，向側邊繞行尋找射擊角度
+                    const perpAngle = angleToEnemy + (Math.PI / 2) * bot.strafeDir;
+                    moveX += Math.cos(perpAngle) * moveSpeed + Math.cos(angleToEnemy) * (moveSpeed * 0.4);
+                    moveY += Math.sin(perpAngle) * moveSpeed + Math.sin(angleToEnemy) * (moveSpeed * 0.4);
+                } else if (minDist > 340) {
+                    moveX += Math.cos(angleToEnemy) * moveSpeed;
+                    moveY += Math.sin(angleToEnemy) * moveSpeed;
+                } else if (minDist < 220) {
+                    moveX -= Math.cos(angleToEnemy) * (moveSpeed * 0.8);
+                    moveY -= Math.sin(angleToEnemy) * (moveSpeed * 0.8);
+                } else {
+                    // 保持最佳射程並左右橫移走位
+                    const perpAngle = angleToEnemy + (Math.PI / 2) * bot.strafeDir;
+                    moveX += Math.cos(perpAngle) * (moveSpeed * 0.65);
+                    moveY += Math.sin(perpAngle) * (moveSpeed * 0.65);
+                }
+
+                // 角色間碰撞推擠（分離力，防止疊羅漢）
+                for (const otherId in players) {
+                    if (otherId === id) continue;
+                    const other = players[otherId];
+                    if (other.isDead) continue;
+                    const dist = Math.hypot(bot.x - other.x, bot.y - other.y);
+                    if (dist > 0 && dist < 52) {
+                        const pushAngle = Math.atan2(bot.y - other.y, bot.x - other.x);
+                        moveX += Math.cos(pushAngle) * 2.2;
+                        moveY += Math.sin(pushAngle) * 2.2;
+                    }
+                }
+
+                // 禁止紅隊 AI 闖入藍隊出生保護圈堵門
+                if (bot.team === 'red') {
+                    const distToBlueSpawn = Math.hypot(bot.x - 200, bot.y - MAP_HEIGHT / 2);
+                    if (distToBlueSpawn < 310) {
+                        const awayAngle = Math.atan2(bot.y - MAP_HEIGHT / 2, bot.x - 200);
+                        moveX += Math.cos(awayAngle) * 3.5;
+                        moveY += Math.sin(awayAngle) * 3.5;
+                    }
+                }
+
+                // 套用移動與牆壁碰撞檢測
+                if (!checkWallCollision(bot.x + moveX, bot.y, 22)) {
+                    bot.x += moveX;
+                } else {
+                    bot.strafeDir *= -1;
+                }
+                if (!checkWallCollision(bot.x, bot.y + moveY, 22)) {
+                    bot.y += moveY;
+                } else {
+                    bot.strafeDir *= -1;
+                }
+
+                // 只有在有視線且在射程內才會開火
+                const fireCooldown = bot.team === 'blue' ? 1050 : diff.enemyFireRate;
+                if (canSee && minDist < 650 && now - bot.lastShot > fireCooldown) {
+                    bot.lastShot = now;
+                    const spread = bot.team === 'blue' ? 0.12 : diff.aimSpread;
+                    const finalAngle = angleToEnemy + (Math.random() - 0.5) * spread;
+                    spawnBullet(bot.x, bot.y, finalAngle, bot.team, bot.id);
+                }
+            }
+        }
+
+        // --- 玩家控制與物理更新 ---
+        function updatePlayer() {
+            if (myPlayer.isDead) return;
+
+            let dx = 0, dy = 0;
+            if (keys['KeyW'] || keys['ArrowUp']) dy -= 1;
+            if (keys['KeyS'] || keys['ArrowDown']) dy += 1;
+            if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+            if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+
+            if (dx !== 0 || dy !== 0) {
+                const len = Math.hypot(dx, dy);
+                const speed = 4.4;
+                const vx = (dx / len) * speed;
+                const vy = (dy / len) * speed;
+
+                if (!checkWallCollision(myPlayer.x + vx, myPlayer.y, 22)) myPlayer.x += vx;
+                if (!checkWallCollision(myPlayer.x, myPlayer.y + vy, 22)) myPlayer.y += vy;
+            }
+
+            // 攝影機平滑跟隨
+            cameraX = Math.max(0, Math.min(MAP_WIDTH - canvas.width, myPlayer.x - canvas.width / 2));
+            cameraY = Math.max(0, Math.min(MAP_HEIGHT - canvas.height, myPlayer.y - canvas.height / 2));
+
+            // 更新瞄準角度
+            const worldMouseX = mouse.x + cameraX;
+            const worldMouseY = mouse.y + cameraY;
+            myPlayer.angle = Math.atan2(worldMouseY - myPlayer.y, worldMouseX - myPlayer.x);
+
+            // 射擊判定
+            const now = Date.now();
+            if (mouse.down && now - myPlayer.lastShot > 320) {
+                myPlayer.lastShot = now;
+                spawnBullet(myPlayer.x, myPlayer.y, myPlayer.angle, myPlayer.team, myUserId);
+                screenShake = 3;
+            }
+
+            players[myUserId] = { ...myPlayer };
+        }
+
+        function respawnPlayer() {
+            myPlayer.isDead = false;
+            myPlayer.hp = myPlayer.maxHp;
+            myPlayer.x = myPlayer.team === 'blue' ? 200 : MAP_WIDTH - 200;
+            myPlayer.y = MAP_HEIGHT / 2;
+            myPlayer.invincibleUntil = Date.now() + 3000;
+            players[myUserId] = { ...myPlayer };
+        }
+
+        // --- 受擊與計分處理 ---
+        async function handleTargetHit(targetId, damage) {
+            const target = players[targetId];
+            if (!target || target.isDead) return;
+
+            // 無敵護盾判定
+            if (target.invincibleUntil && Date.now() < target.invincibleUntil) {
+                spawnDamageText(target.x, target.y, '無敵', '#38bdf8');
+                createExplosion(target.x, target.y, '#38bdf8', 5);
+                return;
+            }
+
+            target.hp -= damage;
+            spawnDamageText(target.x, target.y, `-${damage}`, targetId === myUserId ? '#f87171' : '#facc15');
+            createExplosion(target.x, target.y, target.team === 'blue' ? '#60a5fa' : '#f87171', 6);
+
+            if (targetId === myUserId) {
+                myPlayer.hp = target.hp;
+                screenShake = 7;
+
+                if (myPlayer.hp <= 0) {
+                    myPlayer.isDead = true;
+                    myPlayer.hp = 0;
+                    players[myUserId].isDead = true;
+                    createExplosion(myPlayer.x, myPlayer.y, '#60a5fa', 20);
+
+                    if (currentMode === 'arcade') {
+                        const survivedSec = ((Date.now() - arcadeStartTime) / 1000).toFixed(1);
+                        await saveArcadeRecord(myPlayer.name, parseFloat(survivedSec), arcadeKills, currentDifficulty);
+                        handleGameOver('arcade_end', `存活時間: ${survivedSec} 秒 · 擊殺數: ${arcadeKills}`);
+                    } else {
+                        if (currentMode === 'single') {
+                            offlineScore.red++;
+                            updateHUD();
+                            if (offlineScore.red >= TARGET_SCORE) {
+                                handleGameOver('red');
+                                return;
+                            }
+                        } else if (currentMode === 'multi') {
+                            incrementScore(myPlayer.team === 'blue' ? 'red' : 'blue');
+                        }
+                        setTimeout(() => {
+                            if (isGameRunning) respawnPlayer();
+                        }, 3000);
+                    }
+                }
+                return;
+            }
+
+            // 其他玩家或 AI 受擊
+            if (currentMode === 'multi' && !target.isBot && isConnected) {
+                try {
+                    if (target.hp <= 0) {
+                        target.isDead = true;
+                        target.hp = 0;
+                        await updateDoc(doc(getPlayersRef(), targetId), { hp: 0, isDead: true });
+                        incrementScore(myPlayer.team);
+                    } else {
+                        await updateDoc(doc(getPlayersRef(), targetId), { hp: target.hp });
+                    }
+                } catch (e) {}
+            } else {
+                if (target.hp <= 0) {
+                    target.isDead = true;
+                    target.hp = 0;
+                    createExplosion(target.x, target.y, target.team === 'blue' ? '#60a5fa' : '#f87171', 18);
+
+                    if (currentMode === 'single' || (currentMode === 'multi' && target.isBot)) {
+                        if (currentMode === 'multi') {
+                            incrementScore(target.team === 'red' ? 'blue' : 'red');
+                        } else {
+                            if (target.team === 'red') offlineScore.blue++;
+                            else offlineScore.red++;
+                            updateHUD();
+                        }
+
+                        if (currentMode === 'single' && offlineScore.blue >= TARGET_SCORE) {
+                            handleGameOver('blue');
+                        } else if (currentMode === 'single' && offlineScore.red >= TARGET_SCORE) {
+                            handleGameOver('red');
+                        } else {
+                            setTimeout(() => {
+                                if (players[targetId] && isGameRunning) {
+                                    players[targetId].isDead = false;
+                                    players[targetId].hp = players[targetId].maxHp;
+                                    players[targetId].x = players[targetId].team === 'blue' ? (180 + Math.random() * 180) : (MAP_WIDTH - 180 - Math.random() * 180);
+                                    players[targetId].y = MAP_HEIGHT / 2 + (Math.random() - 0.5) * 450;
+                                    players[targetId].invincibleUntil = Date.now() + 3000;
+                                }
+                            }, 3000);
+                        }
+                    } else if (currentMode === 'arcade') {
+                        arcadeKills++;
+                        delete players[targetId];
+                        updateHUD();
+                    } else if (currentMode === 'challenge') {
+                        challengeTargetsLeft--;
+                        delete players[targetId];
+                        updateHUD();
+                        if (challengeTargetsLeft <= 0) {
+                            const clearTime = ((Date.now() - challengeStartTime) / 1000).toFixed(2);
+                            handleGameOver('challenge_win', `全部標靶擊破！總耗時: ${clearTime} 秒`);
+                        }
+                    }
+                }
+            }
+        }
+
+        function updateBullets() {
+            const diff = DIFFICULTY_SETTINGS[currentDifficulty];
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.x += b.vx;
+                b.y += b.vy;
+                b.life--;
+
+                let hit = false;
+                if (b.life <= 0 || checkWallCollision(b.x, b.y, 6)) {
+                    hit = true;
+                    createExplosion(b.x, b.y, '#cbd5e1', 4);
+                }
+
+                if (!hit) {
+                    for (const id in players) {
+                        const p = players[id];
+                        if (p.isDead || p.team === b.team) continue;
+                        if (Math.hypot(p.x - b.x, p.y - b.y) < 25) {
+                            hit = true;
+                            const dmg = (b.team === 'red' && currentMode !== 'multi') ? diff.enemyDamage : 25;
+                            handleTargetHit(id, dmg);
+                            break;
+                        }
+                    }
+                }
+
+                if (hit) bullets.splice(i, 1);
+            }
+        }
+
+        function updateParticlesAndTexts() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vx *= 0.92;
+                p.vy *= 0.92;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+            for (let i = damageTexts.length - 1; i >= 0; i--) {
+                const t = damageTexts[i];
+                t.y -= 0.9;
+                t.life--;
+                if (t.life <= 0) damageTexts.splice(i, 1);
+            }
+            if (screenShake > 0) screenShake *= 0.85;
+            if (screenShake < 0.2) screenShake = 0;
+        }
+
+        // --- HUD 與結算系統 ---
+        function updateHUDText(top, bottom) {
+            document.getElementById('hud-center-top').textContent = top;
+            document.getElementById('hud-center-bottom').textContent = bottom;
+        }
+
+        function updateHUD() {
+            const scoreBlueEl = document.getElementById('score-blue');
+            const scoreRedEl = document.getElementById('score-red');
+
+            if (currentMode === 'single') {
+                scoreBlueEl.textContent = offlineScore.blue;
+                scoreRedEl.textContent = offlineScore.red;
+            } else if (currentMode === 'multi') {
+                scoreBlueEl.textContent = multiScore.blue;
+                scoreRedEl.textContent = multiScore.red;
+            } else if (currentMode === 'arcade') {
+                const sec = ((Date.now() - arcadeStartTime) / 1000).toFixed(1);
+                scoreBlueEl.textContent = arcadeKills;
+                scoreRedEl.textContent = `${sec}s`;
+            } else if (currentMode === 'challenge') {
+                const sec = ((Date.now() - challengeStartTime) / 1000).toFixed(1);
+                scoreBlueEl.textContent = challengeTargetsLeft;
+                scoreRedEl.textContent = `${sec}s`;
+            }
+        }
+
+        async function incrementScore(winningTeam) {
+            if (winningTeam === 'blue') multiScore.blue++;
+            else multiScore.red++;
+            updateHUD();
+
+            if (multiScore.blue >= TARGET_SCORE || multiScore.red >= TARGET_SCORE) {
+                const winner = multiScore.blue >= TARGET_SCORE ? 'blue' : 'red';
+                await saveMatchRecord(winner, multiScore.blue, multiScore.red);
+                multiScore = { blue: 0, red: 0 };
+                handleGameOver(winner);
+            }
+        }
+
+        async function handleGameOver(resultType, customSubtitle = '') {
+            isGameRunning = false;
+            mouse.down = false;
+            const overlay = document.getElementById('gameover-overlay');
+            const titleEl = document.getElementById('gameover-title');
+            const subEl = document.getElementById('gameover-subtitle');
+
+            if (resultType === 'blue') {
+                titleEl.textContent = '🎉 藍隊獲得勝利！';
+                titleEl.className = 'text-4xl font-black text-blue-400 mb-3';
+                subEl.textContent = `最終比數 ${offlineScore.blue || TARGET_SCORE} : ${offlineScore.red}`;
+                if (currentMode === 'single') await saveMatchRecord('blue', offlineScore.blue, offlineScore.red);
+            } else if (resultType === 'red') {
+                titleEl.textContent = '💀 紅隊獲得勝利！';
+                titleEl.className = 'text-4xl font-black text-red-400 mb-3';
+                subEl.textContent = `最終比數 ${offlineScore.blue} : ${offlineScore.red || TARGET_SCORE}`;
+                if (currentMode === 'single') await saveMatchRecord('red', offlineScore.blue, offlineScore.red);
+            } else if (resultType === 'arcade_end') {
+                titleEl.textContent = '⏱️ 街機生存結算';
+                titleEl.className = 'text-4xl font-black text-purple-400 mb-3';
+                subEl.textContent = customSubtitle;
+            } else if (resultType === 'challenge_win') {
+                titleEl.textContent = '🎯 挑戰成功！';
+                titleEl.className = 'text-4xl font-black text-amber-400 mb-3';
+                subEl.textContent = customSubtitle;
+            }
+
+            overlay.classList.remove('hidden');
+
+            setTimeout(() => {
+                overlay.classList.add('hidden');
+                returnToMenu();
+                if (resultType === 'arcade_end') {
+                    openHistoryModal('arcade');
+                }
+            }, 2800);
+        }
+
+        function returnToMenu() {
+            isGameRunning = false;
+            if (unsubscribePlayers) { unsubscribePlayers(); unsubscribePlayers = null; }
+            if (unsubscribeState) { unsubscribeState(); unsubscribeState = null; }
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('btn-quit').classList.add('hidden');
+            document.getElementById('main-menu').classList.remove('hidden');
+        }
+
+        // --- 紀錄儲存與排行榜讀取 (支援本地 localStorage + 雲端 Firestore) ---
+        async function saveArcadeRecord(name, seconds, kills, difficulty) {
+            const record = {
+                name: name || '無名英雄',
+                seconds,
+                kills,
+                difficulty: DIFFICULTY_SETTINGS[difficulty]?.label || '普通',
+                timestamp: Date.now()
+            };
+            const localList = JSON.parse(localStorage.getItem('brawl_arcade_rank') || '[]');
+            localList.push(record);
+            localList.sort((a, b) => b.seconds - a.seconds);
+            localStorage.setItem('brawl_arcade_rank', JSON.stringify(localList.slice(0, 30)));
+
+            if (isConnected && db) {
+                try { await addDoc(getArcadeRankRef(), record); } catch (e) {}
+            }
+        }
+
+        async function saveMatchRecord(winner, blueScore, redScore) {
+            const record = {
+                winner,
+                blueScore,
+                redScore,
+                mode: currentMode === 'multi' ? '多人線上' : '單人 3v3',
+                difficulty: DIFFICULTY_SETTINGS[currentDifficulty]?.label || '普通',
+                timestamp: Date.now()
+            };
+            const localMatches = JSON.parse(localStorage.getItem('brawl_match_history') || '[]');
+            localMatches.unshift(record);
+            localStorage.setItem('brawl_match_history', JSON.stringify(localMatches.slice(0, 30)));
+
+            if (isConnected && db) {
+                try { await addDoc(getHistoryRef(), record); } catch (e) {}
+            }
+        }
+
+        function openHistoryModal(defaultTab = 'arcade') {
+            document.getElementById('history-modal').classList.remove('hidden');
+            renderHistoryTab(defaultTab);
+        }
+
+        function renderHistoryTab(tab) {
+            const tabArcade = document.getElementById('tab-arcade');
+            const tabMatches = document.getElementById('tab-matches');
+            const listEl = document.getElementById('history-list');
+
+            if (tab === 'arcade') {
+                tabArcade.className = 'py-2 rounded-lg font-bold text-sm bg-yellow-500 text-slate-950 transition';
+                tabMatches.className = 'py-2 rounded-lg font-bold text-sm text-slate-300 hover:text-white transition';
+
+                const records = JSON.parse(localStorage.getItem('brawl_arcade_rank') || '[]');
+                if (records.length === 0) {
+                    listEl.innerHTML = '<div class="text-center text-slate-400 py-10">尚無街機生存紀錄，快去挑戰吧！</div>';
+                    return;
+                }
+                listEl.innerHTML = records.map((r, idx) => {
+                    const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+                    return `
+                        <div class="flex items-center justify-between bg-slate-800/90 border border-slate-700 px-4 py-3 rounded-xl">
+                            <div class="flex items-center gap-3">
+                                <span class="font-black text-lg w-8 text-center text-yellow-400">${medal}</span>
+                                <div>
+                                    <div class="font-bold text-white">${r.name} <span class="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded ml-1">${r.difficulty}</span></div>
+                                    <div class="text-xs text-slate-400">擊殺數: ${r.kills} · ${new Date(r.timestamp).toLocaleDateString()}</div>
+                                </div>
+                            </div>
+                            <div class="text-right">
+                                <div class="font-black text-xl text-purple-400">${r.seconds.toFixed(1)} 秒</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            } else {
+                tabMatches.className = 'py-2 rounded-lg font-bold text-sm bg-yellow-500 text-slate-950 transition';
+                tabArcade.className = 'py-2 rounded-lg font-bold text-sm text-slate-300 hover:text-white transition';
+
+                const matches = JSON.parse(localStorage.getItem('brawl_match_history') || '[]');
+                if (matches.length === 0) {
+                    listEl.innerHTML = '<div class="text-center text-slate-400 py-10">尚無對戰紀錄，快開始一場 3v3 吧！</div>';
+                    return;
+                }
+                listEl.innerHTML = matches.map(m => {
+                    const isBlueWin = m.winner === 'blue';
+                    return `
+                        <div class="flex items-center justify-between bg-slate-800/90 border border-slate-700 px-4 py-3 rounded-xl">
+                            <div>
+                                <span class="font-black ${isBlueWin ? 'text-blue-400' : 'text-red-400'}">${isBlueWin ? '藍隊勝利' : '紅隊勝利'}</span>
+                                <span class="text-xs bg-slate-700 text-slate-300 px-2 py-0.5 rounded ml-2">${m.mode} · ${m.difficulty}</span>
+                                <div class="text-xs text-slate-400 mt-1">${new Date(m.timestamp).toLocaleString()}</div>
+                            </div>
+                            <div class="font-black text-lg">
+                                <span class="text-blue-400">${m.blueScore}</span>
+                                <span class="text-slate-500 mx-1">:</span>
+                                <span class="text-red-400">${m.redScore}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        // --- 畫面繪製 ---
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.save();
+
+            const shakeX = (Math.random() - 0.5) * screenShake;
+            const shakeY = (Math.random() - 0.5) * screenShake;
+            ctx.translate(-cameraX + shakeX, -cameraY + shakeY);
+
+            // 草地背景與網格
+            ctx.fillStyle = '#86efac';
+            ctx.fillRect(0, 0, MAP_WIDTH, MAP_HEIGHT);
+
+            ctx.strokeStyle = 'rgba(22, 163, 74, 0.18)';
+            ctx.lineWidth = 2;
+            const gridSize = 100;
+            for (let x = 0; x <= MAP_WIDTH; x += gridSize) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, MAP_HEIGHT); ctx.stroke();
+            }
+            for (let y = 0; y <= MAP_HEIGHT; y += gridSize) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(MAP_WIDTH, y); ctx.stroke();
+            }
+
+            // 草叢紋理
+            ctx.fillStyle = '#4ade80';
+            for (const g of grassDecorations) {
+                ctx.fillRect(g.x, g.y, 12, 6);
+                ctx.fillRect(g.x + 6, g.y - 6, 6, 18);
+            }
+
+            // 雙方出生保護圈
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.16)';
+            ctx.beginPath(); ctx.arc(200, MAP_HEIGHT / 2, 240, 0, Math.PI * 2); ctx.fill();
+
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+            ctx.beginPath(); ctx.arc(MAP_WIDTH - 200, MAP_HEIGHT / 2, 240, 0, Math.PI * 2); ctx.fill();
+
+            // 石牆掩體
+            for (const obs of mapObstacles) {
+                ctx.fillStyle = '#334155';
+                ctx.fillRect(obs.x, obs.y + 12, obs.w, obs.h);
+                ctx.fillStyle = '#475569';
+                ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+                ctx.strokeStyle = '#1e293b';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(obs.x, obs.y, obs.w, obs.h);
+            }
+
+            // 子彈
+            for (const b of bullets) {
+                ctx.fillStyle = b.team === 'blue' ? '#38bdf8' : '#fb7185';
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, 7, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+
+            // 玩家與 AI 角色
+            const now = Date.now();
+            for (const id in players) {
+                const p = players[id];
+                if (p.isDead) continue;
+
+                // 掩護狀態檢測（自己躲在牆後阻擋最近敵人視線時顯示光環）
+                if (id === myUserId) {
+                    let inCover = false;
+                    for (const oid in players) {
+                        const enemy = players[oid];
+                        if (!enemy.isDead && enemy.team !== myPlayer.team) {
+                            if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 650 && !hasLineOfSight(p.x, p.y, enemy.x, enemy.y)) {
+                                inCover = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (inCover) {
+                        ctx.save();
+                        ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+                        ctx.lineWidth = 2.5;
+                        ctx.setLineDash([6, 6]);
+                        ctx.beginPath();
+                        ctx.arc(p.x, p.y, 34, 0, Math.PI * 2);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                }
+
+                // 腳底陰影
+                ctx.fillStyle = 'rgba(0,0,0,0.25)';
+                ctx.beginPath(); ctx.ellipse(p.x, p.y + 18, 20, 10, 0, 0, Math.PI * 2); ctx.fill();
+
+                // 角色本體與武器
+                ctx.save();
+                ctx.translate(p.x, p.y);
+
+                if (!p.isTarget) {
+                    ctx.rotate(p.angle);
+                    // 槍管
+                    ctx.fillStyle = '#1e293b';
+                    ctx.fillRect(10, -6, 22, 12);
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.fillRect(12, -4, 18, 8);
+                }
+
+                // 身體圓形
+                ctx.fillStyle = p.isTarget ? '#f59e0b' : (p.team === 'blue' ? '#2563eb' : '#dc2626');
+                ctx.beginPath();
+                ctx.arc(0, 0, 22, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = id === myUserId ? '#facc15' : '#0f172a';
+                ctx.stroke();
+
+                if (p.isTarget) {
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = '#dc2626';
+                    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
+                }
+                ctx.restore();
+
+                // 3 秒無敵護盾特效
+                if (p.invincibleUntil && now < p.invincibleUntil) {
+                    ctx.save();
+                    ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+                    ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+                    ctx.lineWidth = 3;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, 31, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // 血條與名稱
+                const hpPct = Math.max(0, p.hp / p.maxHp);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+                ctx.fillRect(p.x - 24, p.y - 36, 48, 7);
+                ctx.fillStyle = hpPct > 0.5 ? '#22c55e' : hpPct > 0.25 ? '#eab308' : '#ef4444';
+                ctx.fillRect(p.x - 23, p.y - 35, 46 * hpPct, 5);
+
+                // 衝刺冷卻條 (僅自己)
+                if (id === myUserId) {
+                    const dashPct = Math.min(1, (now - myPlayer.lastDash) / myPlayer.dashCooldown);
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.7)';
+                    ctx.fillRect(p.x - 24, p.y - 28, 48, 4);
+                    ctx.fillStyle = dashPct >= 1 ? '#facc15' : '#94a3b8';
+                    ctx.fillRect(p.x - 24, p.y - 28, 48 * dashPct, 4);
+                }
+
+                ctx.fillStyle = '#0f172a';
+                ctx.font = 'bold 13px "Noto Sans TC", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(p.name, p.x, p.y - 42);
+            }
+
+            // 粒子特效
+            for (const pt of particles) {
+                ctx.globalAlpha = pt.life / pt.maxLife;
+                ctx.fillStyle = pt.color;
+                ctx.beginPath();
+                ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            // 傷害跳字
+            for (const dt of damageTexts) {
+                ctx.font = '900 16px "Noto Sans TC", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 3;
+                ctx.strokeText(dt.text, dt.x, dt.y);
+                ctx.fillStyle = dt.color;
+                ctx.fillText(dt.text, dt.x, dt.y);
+            }
+
+            ctx.restore();
+
+            // UI 疊加層 (準星、視野外敵人指示箭頭、戰術小地圖雷達)
+            if (isGameRunning && !myPlayer.isDead) {
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(mouse.x - 10, mouse.y); ctx.lineTo(mouse.x + 10, mouse.y);
+                ctx.moveTo(mouse.x, mouse.y - 10); ctx.lineTo(mouse.x, mouse.y + 10);
+                ctx.stroke();
+
+                drawOffscreenIndicators();
+                drawMinimap();
+            }
+        }
+
+        function drawOffscreenIndicators() {
+            const margin = 45;
+            for (const id in players) {
+                const p = players[id];
+                if (p.isDead || p.team === myPlayer.team) continue;
+
+                const screenX = p.x - cameraX;
+                const screenY = p.y - cameraY;
+
+                if (screenX < 0 || screenX > canvas.width || screenY < 0 || screenY > canvas.height) {
+                    const centerX = canvas.width / 2;
+                    const centerY = canvas.height / 2;
+                    const angle = Math.atan2(screenY - centerY, screenX - centerX);
+
+                    const indX = Math.max(margin, Math.min(canvas.width - margin, centerX + Math.cos(angle) * (canvas.width / 2 - margin)));
+                    const indY = Math.max(margin, Math.min(canvas.height - margin, centerY + Math.sin(angle) * (canvas.height / 2 - margin)));
+
+                    ctx.save();
+                    ctx.translate(indX, indY);
+                    ctx.rotate(angle);
+                    ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+                    ctx.strokeStyle = '#ffffff';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(12, 0);
+                    ctx.lineTo(-10, -8);
+                    ctx.lineTo(-6, 0);
+                    ctx.lineTo(-10, 8);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+        }
+
+        function drawMinimap() {
+            const mmWidth = 180;
+            const mmHeight = 120;
+            const mmX = canvas.width - mmWidth - 16;
+            const mmY = canvas.height - mmHeight - 16;
+            const scaleX = mmWidth / MAP_WIDTH;
+            const scaleY = mmHeight / MAP_HEIGHT;
+
+            ctx.save();
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(mmX, mmY, mmWidth, mmHeight, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            // 雙方出生點
+            ctx.fillStyle = 'rgba(59, 130, 246, 0.28)';
+            ctx.beginPath(); ctx.arc(mmX + 200 * scaleX, mmY + (MAP_HEIGHT / 2) * scaleY, 14, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+            ctx.beginPath(); ctx.arc(mmX + (MAP_WIDTH - 200) * scaleX, mmY + (MAP_HEIGHT / 2) * scaleY, 14, 0, Math.PI * 2); ctx.fill();
+
+            // 石牆縮影
+            ctx.fillStyle = '#64748b';
+            for (const obs of mapObstacles) {
+                ctx.fillRect(mmX + obs.x * scaleX, mmY + obs.y * scaleY, obs.w * scaleX, obs.h * scaleY);
+            }
+
+            // 隊友與敵人位置
+            for (const id in players) {
+                const p = players[id];
+                if (p.isDead || id === myUserId) continue;
+                ctx.fillStyle = p.isTarget ? '#f59e0b' : (p.team === 'blue' ? '#60a5fa' : '#f87171');
+                ctx.beginPath();
+                ctx.arc(mmX + p.x * scaleX, mmY + p.y * scaleY, 3.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // 自己位置
+            if (!myPlayer.isDead) {
+                ctx.fillStyle = '#facc15';
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(mmX + myPlayer.x * scaleX, mmY + myPlayer.y * scaleY, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            // 視野框
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(
+                mmX + cameraX * scaleX,
+                mmY + cameraY * scaleY,
+                canvas.width * scaleX,
+                canvas.height * scaleY
+            );
+            ctx.restore();
+        }
+
+        // --- 主遊戲迴圈 ---
+        function gameLoop() {
+            if (isGameRunning) {
+                updatePlayer();
+                updateBots();
+                updateBullets();
+                updateParticlesAndTexts();
+
+                // 街機模式定時補充敵人（嚴格限制場上上限，避免無限堆疊）
+                if (currentMode === 'arcade') {
+                    const now = Date.now();
+                    const diff = DIFFICULTY_SETTINGS[currentDifficulty];
+                    const activeEnemies = Object.values(players).filter(p => !p.isDead && p.team === 'red').length;
+                    if (activeEnemies < diff.maxArcadeEnemies && now - lastArcadeSpawn > 2200) {
+                        lastArcadeSpawn = now;
+                        spawnBots(1, 'red', false);
+                    }
+                    updateHUD();
+                } else if (currentMode === 'challenge') {
+                    updateHUD();
+                }
+            }
+            drawGame();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- 啟動遊戲模式 ---
+        function startGame(mode) {
+            currentMode = mode;
+            const inputName = document.getElementById('player-name').value.trim();
+            myPlayer.name = inputName || '亂鬥新星';
+            myPlayer.id = myUserId;
+            myPlayer.team = 'blue';
+            myPlayer.hp = 100;
+            myPlayer.maxHp = 100;
+            myPlayer.isDead = false;
+            myPlayer.x = 200;
+            myPlayer.y = MAP_HEIGHT / 2;
+            myPlayer.invincibleUntil = Date.now() + 3000;
+
+            players = {};
+            bullets = [];
+            particles = [];
+            damageTexts = [];
+            generateMap();
+
+            players[myUserId] = { ...myPlayer };
+
+            const hudLeft = document.getElementById('hud-left-label');
+            const hudRight = document.getElementById('hud-right-label');
+
+            if (mode === 'single') {
+                offlineScore = { blue: 0, red: 0 };
+                spawnBots(2, 'blue', false);
+                spawnBots(3, 'red', false);
+                hudLeft.textContent = '藍隊';
+                hudRight.textContent = '紅隊';
+                updateHUDText(`目標: ${TARGET_SCORE}殺`, `單人 3v3 (${DIFFICULTY_SETTINGS[currentDifficulty].label})`);
+            } else if (mode === 'multi') {
+                multiScore = { blue: 0, red: 0 };
+                hudLeft.textContent = '藍隊';
+                hudRight.textContent = '紅隊';
+                updateHUDText(`目標: ${TARGET_SCORE}殺`, '線上 3v3 對戰');
+
+                // 自動補位 AI 確保戰場不空城
+                spawnBots(2, 'blue', false);
+                spawnBots(3, 'red', false);
+            } else if (mode === 'arcade') {
+                arcadeKills = 0;
+                arcadeStartTime = Date.now();
+                lastArcadeSpawn = Date.now();
+                spawnBots(3, 'red', false);
+                hudLeft.textContent = '擊殺';
+                hudRight.textContent = '存活';
+                updateHUDText('街機生存模式', `難度: ${DIFFICULTY_SETTINGS[currentDifficulty].label}`);
+            } else if (mode === 'challenge') {
+                challengeStartTime = Date.now();
+                challengeTargetsLeft = 6;
+                spawnBots(6, 'red', true);
+                hudLeft.textContent = '剩餘標靶';
+                hudRight.textContent = '計時';
+                updateHUDText('極速射擊挑戰', '擊破所有標靶！');
+            }
+
+            updateHUD();
+            document.getElementById('main-menu').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('btn-quit').classList.remove('hidden');
+            isGameRunning = true;
+        }
+
+        // --- 事件綁定 ---
+        document.querySelectorAll('.diff-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                currentDifficulty = btn.dataset.diff;
+                document.querySelectorAll('.diff-btn').forEach(b => {
+                    b.className = 'diff-btn py-2 rounded-xl font-bold text-sm border-2 border-slate-700 bg-slate-900/60 text-slate-400 transition';
+                });
+                btn.className = 'diff-btn py-2 rounded-xl font-bold text-sm border-2 border-yellow-400 bg-yellow-500/20 text-yellow-300 transition';
+            });
+        });
+
+        document.getElementById('btn-mode-single').addEventListener('click', () => startGame('single'));
+        document.getElementById('btn-mode-multi').addEventListener('click', () => startGame('multi'));
+        document.getElementById('btn-mode-arcade').addEventListener('click', () => startGame('arcade'));
+        document.getElementById('btn-mode-challenge').addEventListener('click', () => startGame('challenge'));
+        document.getElementById('btn-quit').addEventListener('click', returnToMenu);
+
+        document.getElementById('btn-open-history').addEventListener('click', () => openHistoryModal('arcade'));
+        document.getElementById('btn-close-history').addEventListener('click', () => {
+            document.getElementById('history-modal').classList.add('hidden');
+        });
+        document.getElementById('tab-arcade').addEventListener('click', () => renderHistoryTab('arcade'));
+        document.getElementById('tab-matches').addEventListener('click', () => renderHistoryTab('matches'));
+
+        // 啟動背景與主迴圈
+        generateMap();
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
